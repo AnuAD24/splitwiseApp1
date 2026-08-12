@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import decode_access_token
-from app.models import Group, GroupMember, User
+from app.models import User
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -22,21 +22,3 @@ def get_current_user(
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return user
-
-
-def require_group_member(
-    group_id: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> Group:
-    group = db.get(Group, group_id)
-    if not group:
-        raise HTTPException(status_code=404, detail="Group not found")
-    membership = (
-        db.query(GroupMember)
-        .filter(GroupMember.group_id == group_id, GroupMember.user_id == user.id)
-        .first()
-    )
-    if not membership:
-        raise HTTPException(status_code=403, detail="Not a member of this group")
-    return group

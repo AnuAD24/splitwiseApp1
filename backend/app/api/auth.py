@@ -28,9 +28,7 @@ def register(payload: UserCreate, db: Session = Depends(get_db)) -> TokenOut:
     db.add(user)
     db.commit()
     db.refresh(user)
-
-    token = create_access_token(user.id)
-    return TokenOut(access_token=token, user=UserOut.model_validate(user))
+    return TokenOut(access_token=create_access_token(user.id), user=UserOut.model_validate(user))
 
 
 @router.post("/login", response_model=TokenOut)
@@ -38,8 +36,7 @@ def login(payload: UserLogin, db: Session = Depends(get_db)) -> TokenOut:
     user = db.query(User).filter(User.email == payload.email.lower()).first()
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    token = create_access_token(user.id)
-    return TokenOut(access_token=token, user=UserOut.model_validate(user))
+    return TokenOut(access_token=create_access_token(user.id), user=UserOut.model_validate(user))
 
 
 @router.get("/me", response_model=UserOut)

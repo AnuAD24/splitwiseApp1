@@ -2,14 +2,12 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
 class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-
-# ── Auth / Users ──────────────────────────────────────────────
 
 class UserCreate(BaseModel):
     email: EmailStr
@@ -36,145 +34,110 @@ class TokenOut(BaseModel):
     user: UserOut
 
 
-# ── Groups ───────────────────────────────────────────────────
-
-class GroupCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=160)
-    description: Optional[str] = None
-    currency: str = Field(default="USD", max_length=8)
-    member_emails: list[EmailStr] = Field(default_factory=list)
-
-
-class GroupUpdate(BaseModel):
-    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
-    description: Optional[str] = None
-    currency: Optional[str] = Field(default=None, max_length=8)
-
-
-class MemberAdd(BaseModel):
+class FriendAdd(BaseModel):
     email: EmailStr
 
 
-class MemberOut(ORMModel):
-    id: int
-    user: UserOut
-    is_admin: bool
-    joined_at: datetime
-
-
-class GroupOut(ORMModel):
-    id: int
-    name: str
-    description: Optional[str]
-    currency: str
-    created_by_id: int
-    created_at: datetime
-    members: list[MemberOut] = []
-
-
-class GroupSummary(ORMModel):
-    id: int
-    name: str
-    description: Optional[str]
-    currency: str
-    member_count: int
-    your_balance: Decimal
-    created_at: datetime
-
-
-# ── Expenses ─────────────────────────────────────────────────
-
-class ShareInput(BaseModel):
-    user_id: int
-    amount: Optional[Decimal] = None
-    shares: Optional[Decimal] = None
-
-
-class ExpenseCreate(BaseModel):
-    description: str = Field(min_length=1, max_length=255)
-    amount: Decimal = Field(gt=0, decimal_places=2)
-    paid_by_id: int
-    split_type: Literal["equal", "exact", "shares"] = "equal"
-    category: str = Field(default="general", max_length=64)
-    notes: Optional[str] = None
-    participant_ids: list[int] = Field(default_factory=list)
-    shares: list[ShareInput] = Field(default_factory=list)
+class ItemIn(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    amount: Decimal = Field(gt=0)
+    split: Literal["person", "equal"] = "equal"
+    assigned_user_id: Optional[int] = None
 
     @field_validator("amount")
     @classmethod
-    def quantize_amount(cls, v: Decimal) -> Decimal:
+    def quantize(cls, v: Decimal) -> Decimal:
+        return v.quantize(Decimal("0.01"))
+
+    @model_validator(mode="after")
+    def check_assignment(self) -> "ItemIn":
+        if self.split == "person" and self.assigned_user_id is None:
+            raise ValueError("assigned_user_id is required when split is 'person'")
+        if self.split == "equal":
+            self.assigned_user_id = None
+        return self
+
+
+class ExpenseCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    paid_by_id: int
+    participant_ids: list[int] = Field(min_length=1)
+    items: list[ItemIn] = Field(min_length=1)
+    tax_amount: Decimal = Field(default=Decimal("0.00"), ge=0)
+    notes: Optional[str] = None
+
+    @field_validator("tax_amount")
+    @classmethod
+    def quantize_tax(cls, v: Decimal) -> Decimal:
         return v.quantize(Decimal("0.01"))
 
 
-class ExpenseUpdate(BaseModel):
-    description: Optional[str] = Field(default=None, min_length=1, max_length=255)
-    amount: Optional[Decimal] = Field(default=None, gt=0)
-    paid_by_id: Optional[int] = None
-    split_type: Optional[Literal["equal", "exact", "shares"]] = None
-    category: Optional[str] = Field(default=None, max_length=64)
-    notes: Optional[str] = None
-    participant_ids: Optional[list[int]] = None
-    shares: Optional[list[ShareInput]] = None
-
-
-class ExpenseShareOut(ORMModel):
+class ItemOut(ORMModel):
     id: int
+    name: str
+    amount: Decimal
+    split: str
+    assigned_user_id: Optional[int]
+    assigned_user: Optional[UserOut] = None
+
+
+class ParticipantOut(ORMModel):
     user_id: int
     user: UserOut
     owed_amount: Decimal
-    share_value: Optional[Decimal]
 
 
 class ExpenseOut(ORMModel):
     id: int
-    group_id: int
-    description: str
-    amount: Decimal
+    title: str
     paid_by_id: int
     payer: UserOut
-    split_type: str
-    category: str
+    tax_amount: Decimal
     notes: Optional[str]
-    expense_date: datetime
     created_at: datetime
-    shares: list[ExpenseShareOut]
+    total_amount: Decimal
+    items: list[ItemOut]
+    participants: list[ParticipantOut]
 
 
-# ── Balances & Settlements ───────────────────────────────────
-
-class BalanceEdge(BaseModel):
-    from_user: UserOut
-    to_user: UserOut
-    amount: Decimal
+class FriendBalance(BaseModel):
+    friend: UserOut
+    amount: Decimal  # always positive
+    direction: Literal["you_owe", "owes_you"]
 
 
-class UserBalance(BaseModel):
-    user: UserOut
-    net: Decimal
+class DashboardOut(BaseModel):
+    total_balance: Decimal  # due_to_you - you_owe
+    total_you_owe: Decimal
+    total_due_to_you: Decimal
+    you_owe: list[FriendBalance]
+    owed_to_you: list[FriendBalance]
+    my_expenses: list[ExpenseOut]
+    friends: list[UserOut]
 
 
-class GroupBalances(BaseModel):
-    group_id: int
-    currency: str
-    nets: list[UserBalance]
-    simplified: list[BalanceEdge]
+class FriendPageOut(BaseModel):
+    friend: UserOut
+    balance: Decimal  # positive => they owe you; negative => you owe them
+    you_owe: Decimal
+    they_owe_you: Decimal
+    expenses: list[ExpenseOut]
+    settlements: list["SettlementOut"]
 
 
 class SettlementCreate(BaseModel):
-    from_user_id: int
     to_user_id: int
     amount: Decimal = Field(gt=0)
     note: Optional[str] = None
 
     @field_validator("amount")
     @classmethod
-    def quantize_amount(cls, v: Decimal) -> Decimal:
+    def quantize(cls, v: Decimal) -> Decimal:
         return v.quantize(Decimal("0.01"))
 
 
 class SettlementOut(ORMModel):
     id: int
-    group_id: int
     from_user: UserOut
     to_user: UserOut
     amount: Decimal
@@ -182,9 +145,4 @@ class SettlementOut(ORMModel):
     created_at: datetime
 
 
-class DashboardOut(BaseModel):
-    you_owe: Decimal
-    you_are_owed: Decimal
-    net_balance: Decimal
-    groups: list[GroupSummary]
-    recent_expenses: list[ExpenseOut]
+FriendPageOut.model_rebuild()
